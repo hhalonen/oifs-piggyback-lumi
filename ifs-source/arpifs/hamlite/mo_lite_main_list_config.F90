@@ -122,6 +122,11 @@ CONTAINS
       lite_main_list % rqss = 0.75e-6_dp
       lite_main_list % rqca = 0.08e-6_dp
       lite_main_list % rqsu = 0.08e-6_dp
+      !lite_main_list % rqdu = 1.86e-6_dp
+      !lite_main_list % rqss = 1.5e-6_dp
+      !lite_main_list % rqca = 0.16e-6_dp
+      !lite_main_list % rqsu = 0.16e-6_dp
+
 
       lite_main_list % nrad(1:nmaxclass) = 3
 
