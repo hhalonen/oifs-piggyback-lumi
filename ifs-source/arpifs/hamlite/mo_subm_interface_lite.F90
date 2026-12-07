@@ -32,8 +32,7 @@ MODULE mo_subm_interface_lite
             aes_phy_bcs_subm,       & !             aes_phy_bcs
             cloud_mig_subm_1,       & !             cloud_mig
             cloud_mig_subm_2,       & !             cloud_mig 
-            radiation_subm_1,       & !             rte_rrtmgp_interface
-            radiation_subm_2,       & !             rte_rrtmgp_interface       
+            radiation_subm,         & !             rte_rrtmgp_interface
             interface_tmx_subm,     & !             interface_aes_tmx
             aes_phy_main_subm
             !interface_aes_hamlite     !             aes_phy_main
@@ -371,7 +370,7 @@ MODULE mo_subm_interface_lite
 
 !---------------------------------------------------------------------------------------------------
 
-  SUBROUTINE radiation_subm_1(  jg, jb, jcs, jce,                                           &
+  SUBROUTINE radiation_subm(  jg, jb, jcs, jce,                                           &
                                 kproma, klev, ntracer, ntrac, pqm1, iqt,                     &
                                 kbndlw, kbndsw, kband_lw, kband_sw,                         &
                                 xq_trc, xm_air, tk_fl, pp_fl,                               &                                                         
@@ -380,7 +379,7 @@ MODULE mo_subm_interface_lite
     USE mo_subm_main_lite,     ONLY: lhamlite, lradiation
     !USE mo_hammoz_timer,  ONLY: timer_lite_radiation_1
     USE mo_ham_lite_misc,      ONLY: lcheck_rad   
-    USE mo_ham_lite_rad,       ONLY: ham_lite_rad_cache, ham_lite_rad, &
+    USE mo_ham_lite_rad,       ONLY: ham_lite_rad, &
                                 ham_lite_rad_gp2g, ham_lite_rad_check    
 
     IMPLICIT NONE
@@ -419,8 +418,6 @@ MODULE mo_subm_interface_lite
 
     IF (.NOT. lradiation) RETURN
 
-    !IF (ltimer) CALL timer_start(timer_lite_radiation_1)
- 
     DO jk = 1,klev
       DO jl = jcs,jce
         sh_fl(jl,jk) = pqm1(jl,jk)!xq_trc(jl,jk,iqv) 
@@ -454,12 +451,10 @@ MODULE mo_subm_interface_lite
       END DO 
     END DO 
 
-    CALL ham_lite_rad_cache( kproma, klev )  
     CALL ham_lite_rad(  jg, jb, jcs, jce, kproma, klev, ntrac, kbndlw, kbndsw,      &
                         xm_trc, tk_fl, pp_fl, sh_fl,                                &
                         aer_tau_sw_vr, aer_ssa_sw_vr, aer_asy_sw_vr, aer_tau_lw_vr  ) 
 
-    !IF (ltimer) CALL timer_stop(timer_lite_radiation_1)
  
     ! print checks 
     IF (lcheck_rad) THEN
@@ -468,48 +463,7 @@ MODULE mo_subm_interface_lite
                                 aer_tau_sw_vr, aer_ssa_sw_vr, aer_asy_sw_vr, aer_tau_lw_vr        )
     END IF 
  
-  END SUBROUTINE radiation_subm_1
-
-!---------------------------------------------------------------------------------------------------
-
-  SUBROUTINE radiation_subm_2(  jg, jb, jcs, jce,                                                 &
-                                kproma, klev, kbndlw, kbndsw,                                     & 
-                                pdz, aer_tau_sw_vr, aer_ssa_sw_vr, aer_asy_sw_vr, aer_tau_lw_vr   )
-
-    USE mo_subm_main_lite,     ONLY: lhamlite, lradiation
-    !USE mo_hammoz_timer,  ONLY: timer_lite_radiation_2
-    !USE mo_ham_lite_rad,  ONLY: ham_lite_rad_diag, ham_lite_rad_cache_cleanup
-    USE mo_ham_lite_rad,       ONLY: ham_lite_rad_cache_cleanup
-
-    IMPLICIT NONE
-
-    INTEGER, INTENT(IN) ::  jg,         & ! grid index
-                            jb,         & ! index of block loop
-                            jcs, jce,   & ! start and end indices of columns loop 
-                            kproma,     & ! maximum number of columns
-                            klev,       & ! number of levels  
-                            kbndlw,     & ! number of LW bands
-                            kbndsw        ! number of SW bands
-    REAL(wp), INTENT(IN) :: pdz           (kproma,klev),         & ! geometric height thickness of layer [m] 
-                            aer_tau_sw_vr (kproma,klev,kbndsw),  & ! SW aerosol optical depth
-                            aer_ssa_sw_vr (kproma,klev,kbndsw),  & ! SW aerosol single scattering albedo
-                            aer_asy_sw_vr (kproma,klev,kbndsw),  & ! SW aerosol asymmetry factor
-                            aer_tau_lw_vr (kproma,klev,kbndlw)     ! LW aerosol optical depth
-
-    IF (.NOT. lhamlite) RETURN
-
-    IF (.NOT. lradiation) RETURN
-
-    !IF (ltimer) CALL timer_start(timer_lite_radiation_2)
-
-    !CALL ham_lite_rad_diag( jg, jb, jcs, jce, kproma, klev, kbndlw, kbndsw,                 &
-    !                        pdz, aer_tau_sw_vr, aer_ssa_sw_vr, aer_asy_sw_vr, aer_tau_lw_vr )
-    CALL ham_lite_rad_cache_cleanup 
-
-    !IF (ltimer) CALL timer_stop(timer_lite_radiation_2)
-
- 
-  END SUBROUTINE radiation_subm_2
+  END SUBROUTINE radiation_subm
 
 !---------------------------------------------------------------------------------------------------
 

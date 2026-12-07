@@ -61,8 +61,7 @@ USE OIFS_TO_HAMLITE, ONLY: ind_oifs_hamlite, &
 USE mo_subm_interface_lite, ONLY: &
    & cloud_mig_subm_1,  &
    & cloud_mig_subm_2,  &
-   & radiation_subm_1,  &
-   & radiation_subm_2,  &
+   & radiation_subm,    &
    & interface_tmx_subm,&
    & aes_phy_main_subm
 
@@ -529,16 +528,13 @@ END IF
 !---Radiation
 IF ( lradiation ) THEN
    ZXTM0(KIDIA:KFDIA,1:KLEV,:) = ZXTM1(KIDIA:KFDIA,1:KLEV,:) + ZTEND_TOT(KIDIA:KFDIA,1:KLEV,:)*TIME_STEP_LEN
-   CALL radiation_subm_1(1, 1, KIDIA, KFDIA,                                           &
+   CALL radiation_subm(1, 1, KIDIA, KFDIA,                                             &
                      KLON, KLEV, NCLASS, NCLASS, ZQP, 1,                     &
                      kbndlw, kbndsw, kband_lw, kband_sw,                         &
-                     ZXTM0, zmair, PTP, PRSF1,                               &                                                         
+                     ZXTM0, zmair, PTP, PRSF1,                               &
                      PAER_TAU, PAER_SSA, PAER_ASYM, PAER_TAU_LW)
-                     
-  !eehol: radiation_subm_2 is basically just diagnostics but includes cache cleanup so I included it here but removed the diagnostics
-   CALL radiation_subm_2(1, 1, KIDIA, KFDIA,                                                 &
-                     KLON, KLEV, kbndlw, kbndsw,                                     & 
-                     ZDZ, PAER_TAU, PAER_SSA, PAER_ASYM, PAER_TAU_LW)
+   ! hamlite_box PR #4 removed the LUT cache (ham_lite_rad_cache/_cleanup) and merged
+   ! radiation_subm_1/_2; radiation_subm_2 did only the cache cleanup here.
 
                   
 

@@ -138,6 +138,9 @@ MODULE mo_ham_lite_act
                 zgamma(kproma,klev),        &
                 zgrowth(kproma,klev) 
     LOGICAL :: ltest
+    
+    ! Variables used for readability in the optimizatios in the supersaturation loop
+    REAL(dp) :: za3r, zawg, zsqawg, zr, zsqb
 
     !--- initialization 
     DO jk = 1,klev
@@ -222,26 +225,44 @@ MODULE mo_ham_lite_act
     !--- maximum supersaturation 
     DO jclass = 1,nclass
       IF (sizeclass(jclass)%lacti) THEN
-
         DO jk = jks,klev
           DO jl = jcs,jce
 
             ltest = ((pwa(jl,jk) > zeps) .AND. (pqm1(jl,jk) > zeps) .AND. (ptm1(jl,jk)  > tfrz_hom))
             IF (ltest .AND. (znum(jl,jk,jclass) > zeps)) THEN
 
-              ! equation (9)  
-              pcsup(jl,jk,jclass) = 2._dp/SQRT(pbhyg(jclass)) * (pacur(jl,jk)/(3._dp*prdry(jclass)))**1.5_dp
+              ! ----------------------------------------------
+              ! Mathematical expressions optimized. 
+              !  * Old equations left as comments for posterity
+              !  * Gfortran -o2: 15-20% performance boost
+              !  * Cray: no difference
+              !  * Mainly removing real powers i.e.  a**1.5 -> a * SQRT(a)
+              ! ----------------------------------------------
 
-              ! equation (10)  
-              zxi = 2._dp * pacur(jl,jk)/3._dp * SQRT(zalpha(jl,jk)*pwa(jl,jk)/zgrowth(jl,jk))
+              !--- equation (9)  
+              !pcsup(jl,jk,jclass) = 2._dp/SQRT(pbhyg(jclass)) * (pacur(jl,jk)/(3._dp*prdry(jclass)))**1.5_dp
+              za3r = pacur(jl,jk) / (3._dp * prdry(jclass))
+              pcsup(jl,jk,jclass) = (2._dp / SQRT(pbhyg(jclass)))  * za3r * SQRT(za3r)
+              
+              !--- equation (10)  
+              !zxi = 2._dp * pacur(jl,jk)/3._dp * SQRT(zalpha(jl,jk)*pwa(jl,jk)/zgrowth(jl,jk))
+              zawg = zalpha(jl,jk)*pwa(jl,jk)/zgrowth(jl,jk)
+              zsqawg = SQRT(zawg)
+              zxi = 2._dp * pacur(jl,jk)/3._dp * zsqawg
 
-              ! equation (11)  
-              zeta = ((zalpha(jl,jk)*pwa(jl,jk)/zgrowth(jl,jk))**1.5_dp) / &
-                (2._dp*pi*rhoh2o*zgamma(jl,jk)*znum(jl,jk,jclass))
-                      
-              ! equation (6)   
-              zsum(jl,jk) = zsum(jl,jk) + ( 1._dp/pcsup(jl,jk,jclass)**2 * ( zf(jclass)*(zxi/zeta)**1.5_dp + &
-                zg(jclass) * ( pcsup(jl,jk,jclass)**2._dp / (zeta + 3._dp*zxi) )**0.75_dp ) ) 
+              !--- equation (11)  
+              !zeta = ((zalpha(jl,jk)*pwa(jl,jk)/zgrowth(jl,jk))**1.5_dp) / &
+              !  (2._dp*pi*rhoh2o*zgamma(jl,jk)*znum(jl,jk,jclass))
+              zeta = zawg * zsqawg / (2._dp*pi*rhoh2o*zgamma(jl,jk)*znum(jl,jk,jclass))
+              
+              !--- equation (6)   
+              !zsum(jl,jk) = zsum(jl,jk) + ( 1._dp/pcsup(jl,jk,jclass)**2 * ( zf(jclass)*(zxi/zeta)**1.5_dp + &
+              !  zg(jclass) * ( pcsup(jl,jk,jclass)**2._dp / (zeta + 3._dp*zxi) )**0.75_dp ) ) 
+              zr   = zxi / zeta
+              zsqb = SQRT(pcsup(jl,jk,jclass)**2 / (zeta + 3._dp*zxi))
+              
+              zsum(jl,jk) = zsum(jl,jk) + ( zf(jclass) * zr*SQRT(zr) + zg(jclass) &
+                          * zsqb*SQRT(zsqb) ) / (pcsup(jl,jk,jclass)**2)
 
             END IF
           END DO 
