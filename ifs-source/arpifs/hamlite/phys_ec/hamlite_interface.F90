@@ -170,6 +170,19 @@ REAL(KIND=JPRB) :: ZCDNC(KLON,KLEV)
 REAL(KIND=JPRB) :: ZCDNCACT(KLON,KLEV)     !number of activated particles [m-3]
 REAL(KIND=JPRB) :: ZWA(KLON,KLEV)
 REAL(KIND=JPRB) :: ZESW(KLON,KLEV)
+REAL(KIND=JPRB) :: ZAP(KLON,KLEV)
+REAL(KIND=JPRB) :: ZQLWP(KLON,KLEV)
+REAL(KIND=JPRB) :: ZTMPA
+LOGICAL         :: LLIQCLD(KLON,KLEV) ! logical for liquid cloud
+LOGICAL         :: LICECLD(KLON,KLEV) ! logical for ice cloud
+REAL(KIND=JPRB), PARAMETER :: ZEPSEC=1e-14_JPRB
+REAL(KIND=JPRB), PARAMETER :: ZMIN_CDNC=10.0_JPRB               !eehol: minimum CDNC (can be changed but for now 10 cm-3)
+REAL(KIND=JPRB), PARAMETER :: ZDEF_RE_LIQ=4.0_JPRB              !eehol: default liq eff radius (can be changed but for now 4 mu m comes from liquid effective radius routine (PP_MIN_RE_UM))
+REAL(KIND=JPRB), PARAMETER :: ZDEF_RE_ICE=80._JPRB*0.64952_JPRB !eehol: default ice eff radius (comes from ice effective radius routine (ZDEFAULT_RE_UM))
+REAL(KIND=JPRB) :: ZRE_LIQ(KLON,KLEV)! liquid effective radius
+REAL(KIND=JPRB) :: ZICNC(KLON,KLEV) ! ice crystal number concentration [#/cm3]
+INTEGER(KIND=JPIM), parameter::ZKROW=1 ! KROW only used in ECHAM but needed inside HAM-codes so set as 1.
+REAL(KIND=JPRB)    :: REFFI(KLON,KLEV,ZKROW), REFFL(KLON,KLEV,ZKROW)
 
 REAL(KIND=JPRB) :: &
        ZLAI(KLON), &      ! total vegetation leaf area index
@@ -222,6 +235,7 @@ REAL(KIND=JPRB) :: ZTMP(KLON)
 #include "abor1.intfb.h"
 #include "satur.intfb.h"
 #include "aer_negat.intfb.h"
+#include "ice_effective_radius.intfb.h"
 
 IF (LHOOK) CALL DR_HOOK('HAMLITE_INTERFACE',0,ZHOOK_HANDLE)
 
@@ -231,7 +245,9 @@ ASSOCIATE( &
          & YDPHYAER     => YDMODEL%YRML_PHY_AER,           &
          & YRERAD       => YDMODEL%YRML_PHY_RAD%YRERAD,    &
          & YREAERATM    => YDMODEL%YRML_PHY_RAD%YREAERATM, &
-         & YDAERM7      => YDMODEL%YRML_PHY_AER%YREAEROPT, &              
+         & YDAERM7      => YDMODEL%YRML_PHY_AER%YREAEROPT, &   
+         & YRECLDP      => YDMODEL%YRML_PHY_EC%YRECLDP,    &
+         & YDSPP_CONFIG => YDMODEL%YRML_GCONF%YRSPP_CONFIG,&
          & TIME_STEP_LEN => YDMODEL%YRML_GCONF%YRRIP%TSTEP )
 
 ASSOCIATE( &
@@ -246,6 +262,10 @@ ASSOCIATE( &
          & YGHG          => YGFL%YGHG,     &
          & YCDNC         => YGFL%YCDNC,    &
          & YICNC         => YGFL%YICNC,    &
+         & YRE_LIQ   => YGFL%YRE_LIQ,  YRE_ICE  => YGFL%YRE_ICE,   &
+         & NCLOUDACT      => YRERAD%NCLOUDACT,                     & ! integer to switch activation scheme (0=default,1=Morales&Nenes, 2=Abdul-Razzak&Ghan)
+         & RNICE          => YRECLDP%RNICE,                        & !default for ICNC
+         & RCLDMAX        => YRECLDP%RCLDMAX,                      & !max cloud value
          & LAERSCAV      => YREAERATM%LAERSCAV, &
          & LAERSEDIM     => YREAERATM%LAERSEDIM, &
          & LAERNGAT      => YREAERATM%LAERNGAT,  &
@@ -324,6 +344,7 @@ DO JK = 1, KLEV
       ZQP(JL,JK) = MAX(0._JPRB, PQP(JL,JK))
       ZRH(JL,JK)=ZQP(JL,JK)/(MAX(1.E-30_JPRB,ZQSAT(JL,JK)))
       ZRH(JL,JK)=MIN(1.0_JPRB,MAX(0.0_JPRB,ZRH(JL,JK)))
+      ZAP(JL,JK)=MIN(1.0_JPRB,MAX(0.0_JPRB,PAP(JL,JK))) ! threshold for cloud cover
       !ZRH(JL,JK) = MIN(1._JPRB, MAX(0._JPRB, ZQP(JL,JK) / MAX(1.E-30_JPRB, ZQSAT(JL,JK))))
    END DO
 END DO
@@ -398,6 +419,22 @@ ZRWET(KIDIA:KFDIA,1:KLEV,1,1:NCLASS) = pm6rp(KIDIA:KFDIA,1:KLEV,1:NCLASS)
 ZRHOP(KIDIA:KFDIA,1:KLEV,1,1:NCLASS) = prhop(KIDIA:KFDIA,1:KLEV,1:NCLASS)
 prelhum(KIDIA:KFDIA,1:KLEV) = ZRH(KIDIA:KFDIA,1:KLEV) !eehol: add rel hum from OIFS
 
+! LWP
+DO JK=1,KLEV
+  DO JL=KIDIA,KFDIA
+    IF ( ZAP(JL,JK) >=0.001_JPRB ) THEN
+      ZTMPA = 1.0_JPRB/ZAP(JL,JK)
+      LLIQCLD(JL,JK) = ( PLP(JL,JK)*ZTMPA  ) > ZEPSEC ! logical for liquid cloud
+      LICECLD(JL,JK) = ( PIP(JL,JK)*ZTMPA  ) > ZEPSEC ! logical for ice cloud
+      ZQLWP(JL,JK)   = MIN(MAX(0._JPRB, PLP(JL,JK)*ZTMPA), RCLDMAX)   ! lwc
+    ELSE
+      LLIQCLD(JL,JK) = .FALSE.
+      LICECLD(JL,JK) = .FALSE.
+      ZQLWP(JL,JK)   = 0.0_JPRB
+    END IF
+  END DO
+END DO
+    
 ! --- 3a. Activation (Abdul-Razzak & Ghan) ---
 CALL cloud_mig_subm_1( &
    & 1, 1, KIDIA, KFDIA, 1, KLEV, KLON, NCLASS, &
@@ -405,6 +442,38 @@ CALL cloud_mig_subm_1( &
    & PTP, PRSF1, ZQP, &
    & PLP, PIP, &
    & ZXTM1, ZCDNCACT, ZESW )
+
+ZICNC(KIDIA:KFDIA,1:KLEV) = RNICE
+
+PGFL(KIDIA:KFDIA,1:KLEV,YCDNC%MP9_PH) = MAX((1.0E-6_JPRB)*ZCDNCACT(KIDIA:KFDIA,1:KLEV),ZMIN_CDNC)  ! convert from #/m3 to #/cm3 and threshold minimum value to 1 cm-3
+PGFL(KIDIA:KFDIA,1:KLEV,YICNC%MP9_PH) = MAX( ZICNC(KIDIA:KFDIA,1:KLEV), RNICE) ! no conversion needed: already in #/cm3, just impose minimum value
+
+!-----------------------------------------------------------------
+!--> Calculation of effective radii (Note: already done if NCLOUDACT=1)
+IF (NCLOUDACT == 2 .OR. NCLOUDACT == 0 ) THEN
+
+  DO JK=1,KLEV
+    DO JL=KIDIA,KFDIA
+      ! effective radius (in um) calculated similarly as in radlswr.F90
+      ! 2.387e-10 is 3/(4*pi*rho_liq*10^6)  [10^6 for N in right units]
+      ZRE_LIQ(JL,JK) = 1.E+06_JPRB*(2.387e-10_JPRB*ZRHO(JL,JK)*ZQLWP(JL,JK)/PGFL(JL,JK,YCDNC%MP9_PH))**0.333_JPRB
+    END DO
+  END DO
+
+  ! Add liq. eff. rad. to HAM variables (only if there is liquid cloud else minimum value)
+  REFFL(KIDIA:KFDIA,1:KLEV,ZKROW) = MERGE(ZRE_LIQ(KIDIA:KFDIA,1:KLEV), ZDEF_RE_LIQ, LLIQCLD(KIDIA:KFDIA,1:KLEV))
+
+  CALL ICE_EFFECTIVE_RADIUS(YRERAD, YDSPP_CONFIG, KIDIA, KFDIA, KLON, KLEV, &
+       &  PRSF1, PTP, ZAP, PIP, PSP, PGEMU, & ! pressure, temp, cloud fr., IWC, SWC, sine of latitude
+       &  reffi(1:KLON,1:KLEV,ZKROW)) ! ice effective radius (updated to mo_activ variable 'reffi' which used in mo_ham_wetdep)
+
+  ! only if there is ice cloud else minimum value
+  REFFI(KIDIA:KFDIA,1:KLEV,ZKROW) = MERGE(REFFI(KIDIA:KFDIA,1:KLEV,ZKROW), ZDEF_RE_ICE, LICECLD(KIDIA:KFDIA,1:KLEV))
+
+  ! add effective radii to PGFL fields
+  PGFL(KIDIA:KFDIA,1:KLEV,YRE_LIQ%MP9_PH) = 1.0E-06_JPRB * REFFL(KIDIA:KFDIA,1:KLEV,ZKROW) ! convert um to meters and save to PGFL fields
+  PGFL(KIDIA:KFDIA,1:KLEV,YRE_ICE%MP9_PH) = 1.0E-06_JPRB * REFFI(KIDIA:KFDIA,1:KLEV,ZKROW) ! convert um to meters and save to PGFL fields
+ENDIF
 
 ! --- 3b. Wet deposition ---
 IF ( lwetdep ) THEN
@@ -653,32 +722,38 @@ IF(.NOT.LIFSMIN  .AND. .NOT.LIFSTRAJ) THEN
 
 !-->hhermann: Output for ML
   
-  ! HAM-Lite removal fluxes [#/m2/s], levels 1-4 = dust, sea salt, insoluble, soluble
-  !DO JM = 1, NCLASS
-  !  PGFL(KIDIA:KFDIA,JM,YAEROUT(1)%MP) = ZFLUX_WDEP(KIDIA:KFDIA,JM)
-  !  PGFL(KIDIA:KFDIA,JM,YAEROUT(2)%MP) = ZFLUX_DDEP(KIDIA:KFDIA,JM)
-  !  PGFL(KIDIA:KFDIA,JM,YAEROUT(3)%MP) = ZFLUX_SEDI(KIDIA:KFDIA,JM)
-  !END DO
-  !PGFL(KIDIA:KFDIA,NCLASS+1:KLEV,YAEROUT(1)%MP) = 0.0_JPRB
-  !PGFL(KIDIA:KFDIA,NCLASS+1:KLEV,YAEROUT(2)%MP) = 0.0_JPRB
-  !PGFL(KIDIA:KFDIA,NCLASS+1:KLEV,YAEROUT(3)%MP) = 0.0_JPRB
+  ! HAM-Lite tracer number concentrations
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(1)%MP) = ZXTM1(KIDIA:KFDIA,1:KLEV,1)
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(2)%MP) = ZXTM1(KIDIA:KFDIA,1:KLEV,2)
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(3)%MP) = ZXTM1(KIDIA:KFDIA,1:KLEV,3)
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(4)%MP) = ZXTM1(KIDIA:KFDIA,1:KLEV,4)
   
-  ! Emissions (positive = emission), levels 1-4 mass [kg/m2/s], 5-8 number [#/m2/s]
-  !PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(4)%MP) = 0.0_JPRB
-  !DO JM = 1, NCLASS
-  !  JO = ind_oifs_hamlite%ind_mass_OIFS(JM)
-  !  IF (JO > 0) PGFL(KIDIA:KFDIA,JM,YAEROUT(4)%MP) = -PAERFLX_M7(KIDIA:KFDIA,KAERO(JO))
-  !  JO = ind_oifs_hamlite%ind_class_OIFS(JM)
-  !  IF (JO > 0) PGFL(KIDIA:KFDIA,NCLASS+JM,YAEROUT(4)%MP) = -PAERFLX_M7(KIDIA:KFDIA,KAERO(JO))
-  !END DO
+  ! HAM-Lite 550nm extinction coefficient
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(5)%MP) = PAER_TAU(KIDIA:KFDIA,1:KLEV,10)
   
-  ! Level 1 550nm AOD. Level 2 AAOD
-  !PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(5)%MP) = 0.0_JPRB
-  !PGFL(KIDIA:KFDIA,1,YAEROUT(5)%MP) = PAOD(KIDIA:KFDIA,10)
-  !PGFL(KIDIA:KFDIA,2,YAEROUT(5)%MP) = PAOD(KIDIA:KFDIA,10) * (1.0_JPRB - PSSA(KIDIA:KFDIA,10))
+  ! HAM-Lite SSA
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(6)%MP) = PAER_SSA(KIDIA:KFDIA,1:KLEV,10)
   
-  ! CDNC [1/m3]
-  !PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(6)%MP) = ZCDNCACT(KIDIA:KFDIA,1:KLEV)
+  ! HAM-Lite asymmetry factor
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(7)%MP) = PAER_ASYM(KIDIA:KFDIA,1:KLEV,10)
+  
+  ! Cloud fraction
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(8)%MP) = PAP(KIDIA:KFDIA,1:KLEV)
+  
+  ! RH
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(9)%MP) = ZRH(KIDIA:KFDIA,1:KLEV)
+  
+  ! Geopotential height
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(10)%MP) = PAPHIF(KIDIA:KFDIA,1:KLEV)
+  
+  ! CDNC
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(11)%MP) = ZCDNCACT(KIDIA:KFDIA,1:KLEV)
+  
+  PGFL(KIDIA:KFDIA,1:KLEV,YAEROUT(12)%MP) = 0.0_JPRB
+  PGFL(KIDIA:KFDIA,1,YAEROUT(12)%MP) = -1.0_JPRB * PAERFLX_M7(KIDIA:KFDIA,KAERO(ind_oifs_hamlite%ind_mass_OIFS(2))) ! SS
+  PGFL(KIDIA:KFDIA,2,YAEROUT(12)%MP) = -1.0_JPRB * PAERFLX_M7(KIDIA:KFDIA,KAERO(ind_oifs_hamlite%ind_mass_OIFS(1))) ! Dust
+  PGFL(KIDIA:KFDIA,3,YAEROUT(12)%MP) = -1.0_JPRB * PAERFLX_M7(KIDIA:KFDIA,KAERO(ind_oifs_hamlite%ind_mass_OIFS(3))) ! Carbonaceous
+  PGFL(KIDIA:KFDIA,4,YAEROUT(12)%MP) = -1.0_JPRB * PAERFLX_M7(KIDIA:KFDIA,KAERO(ind_oifs_hamlite%ind_mass_OIFS(4))) ! Sulfuric
   
 !<--hhermann
 
